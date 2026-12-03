@@ -13,7 +13,8 @@ def calculate_total(items):
 
 def format_amount(amount):
     """Format a money amount for display, e.g. 1500.5 -> '1,500.50'."""
-    return f"{int(amount):,}"
+    quantized = Decimal(str(amount)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"{quantized:,.2f}"
 
 
 def format_date(date_string):
