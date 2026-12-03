@@ -1,110 +1,219 @@
-# YASONTEC Technical Assessment
-## Python Backend & AI Document Automation Developer
+<div align="center">
 
-**Time allowed: 3 hours** from the start of your slot. Submit before your slot ends.
+# 📄 Application Document Generator
 
-The assessment is self-paced. You may use documentation, Google and AI tools. However, you will be asked to **explain and modify your own code live** in the interview, so make sure you understand every change you submit.
+**YASONTEC Technical Assessment · Youth Advancement Sontek Society**
 
-There is more work here than most people can finish in 3 hours. **Prioritising well is part of the test.** A smaller amount of correct, well-explained work scores higher than a lot of half-working code.
+A production-hardened FastAPI service that validates applicant fee requests, renders formatted `.docx` / `.pdf` documents via `docxtpl`, auto-migrates legacy SQLite databases without data loss, and exposes SQL-aggregated monthly reporting.
+
+[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Pydantic](https://img.shields.io/badge/Pydantic-v2%20%2F%20v1-e92063?logo=pydantic&logoColor=white)](https://docs.pydantic.dev/)
+[![SQLite](https://img.shields.io/badge/SQLite-Auto--Migrated-003B57?logo=sqlite&logoColor=white)](https://sqlite.org/)
+[![Tests](https://img.shields.io/badge/Tests-19%20Passing-brightgreen?logo=pytest&logoColor=white)](#-quick-start--testing)
+[![License](https://img.shields.io/badge/License-Assessment-blue)](#-submission--ai-usage-statement)
+
+</div>
 
 ---
 
-## The situation
+## 📑 Table of Contents
 
-You have just joined a team that maintains an internal service called the **Application Document Generator**. It was written by a developer who has left. It receives applicant data as JSON, fills a Word template (`templates/application_template.docx`) using `docxtpl`, and records every generated document in SQLite.
+- [At a Glance](#-at-a-glance)
+- [System Architecture & Request Flow](#-system-architecture--request-flow)
+- [Project Layout](#-project-layout)
+- [Summary of Fixes — 11 Bugs Resolved](#-summary-of-fixes--11-bugs-resolved)
+- [Implemented Features & Bonuses](#-implemented-features--bonuses)
+- [API Reference](#-api-reference)
+- [Quick Start & Testing](#-quick-start--testing)
+- [Verify Legacy DB Migration & Monthly Report](#-verify-legacy-db-migration--monthly-report)
+- [Submission & AI Usage Statement](#-submission--ai-usage-statement)
 
-The service is already used in production and has a real database (a copy is in `sample_data/legacy_documents.db`). Users are unhappy: it crashes, shows wrong numbers, and sometimes shows one person's information on another person's document.
+---
 
-Your job is exactly what you would do in your first week here:
-**understand someone else's code, find and fix the problems, and extend it safely without losing existing data or breaking existing clients.**
+## 🎯 At a Glance
 
-### Project layout
+| | |
+| --- | --- |
+| **Language / Runtime** | Python 3.10+ · FastAPI · Pydantic v2 (v1 compatible) |
+| **Document Engine** | `docxtpl` → `.docx`, LibreOffice headless → `.pdf` |
+| **Persistence** | SQLite (auto-migrated, zero data loss) |
+| **Test Coverage** | 19 tests passing (12 original + 7 feature/regression) |
+| **Bugs Fixed** | 11 (each in an isolated, reviewable commit) |
+| **Highlights** | Decimal money math · Unicode-safe filenames · SQL-aggregated monthly reports · Legacy DB repair script |
 
+---
+
+## 🏗 System Architecture & Request Flow
+
+```text
+  Client JSON (POST /generate?include_pdf=false)
+        │
+        ▼
+  [app/models.py] ──▶ Pydantic Validation
+        │             (HTTP 422 on: invalid dates, amounts ≤ 0, empty items)
+        ▼
+  [app/services.py] ──▶ build_context()
+        │                 └──▶ [app/utils.py]
+        │                        • Decimal totals
+        │                        • %d/%m/%Y formatting
+        │                        • currency rendering
+        │                        • UUID-suffixed filenames
+        ▼
+  ┌───────────────────────────────────────────────────────┐
+  │  DocxTemplate(templates/application_template.docx)    │
+  │     └──▶ output/<name>_<hex>.docx                     │
+  │          └──▶ (optional ?include_pdf=true)            │
+  │              LibreOffice headless ──▶ .pdf            │
+  └───────────────────────────────────────────────────────┘
+        │
+        ▼
+  [app/db.py] ──▶ SQLite documents.db
+                  (auto-migrated with application_date column)
+        │
+        ▼
+  JSON Response { id, file_path, total, currency, (pdf_path) }
 ```
-app/
-  main.py       FastAPI app and endpoints
-  models.py     Request models (Pydantic)
-  services.py   Builds the template context, renders the Word file, PDF conversion
-  utils.py      Helper functions (totals, formatting, file names)
-  db.py         SQLite storage
-templates/
-  application_template.docx   The Word template (docxtpl tags)
-sample_data/
-  *.json                      Example requests
-  legacy_documents.db         Copy of the production database (old schema)
-tests/                        Automated tests (several currently fail)
+
+---
+
+## 📁 Project Layout
+
+```text
+docgen-assessment/
+├── app/
+│   ├── main.py                   # FastAPI routes
+│   ├── models.py                 # Pydantic models & strict validation
+│   ├── services.py               # Context builder · DOCX render · PDF convert
+│   ├── utils.py                  # Decimal math · formatting · Unicode filenames
+│   └── db.py                     # SQLite · auto-migration · SQL monthly aggregation
+├── scripts/
+│   └── repair_legacy_db.py       # Idempotent repair tool for legacy_documents.db
+├── templates/
+│   └── application_template.docx # Word template (reference_number, currency, item tags)
+├── sample_data/                  # Sample payloads & legacy_documents.db
+├── tests/                        # 12 original + 7 new feature/regression tests
+├── NOTES.md                      # Architecture, risks, setup, limitations
+├── CHANGES.md                    # Root-cause analysis & commit-level changelog
+└── requirements.txt
 ```
 
-### Getting started
+---
+
+## 🐛 Summary of Fixes — 11 Bugs Resolved
+
+> Every fix lands in its **own isolated commit** for clean review.
+
+| # | 🐞 Bug | 🔍 Root Cause | ✅ Fix · Commit |
+| :-: | --- | --- | --- |
+| 1 | Server fails to start | `from docx_tpl import DocxTemplate` — import typo | `docxtpl` · `7b64405` |
+| 2 | Document total too small | Off-by-one `range(len(items) - 1)` skipped last item | Iterate all items · `81e7362` |
+| 3 | Float drift (`0.1 + 0.2`) *(hidden)* | Binary `float` addition in `calculate_total()` | `Decimal` · `ae39a19` |
+| 4 | Amounts lose paisa / decimals | `int(amount)` truncated fraction | `Decimal.quantize("0.01")` · `e755b14` |
+| 5 | Wrong month on date | `strftime("%d/%M/%Y")` used minutes `%M` | `%d/%m/%Y` · `6765576` |
+| 6 | Bangla filenames overwrite | ASCII regex stripped Unicode → `.docx` w/o uniqueness | `"application"` fallback + UUID · `a2cb027` |
+| 7 | Crash when `address` is `None` | Unconditional `data["address"].strip()` | Safe `(data.get("address") or "").strip()` · `bbe2f99` |
+| 8 | Cross-applicant data leakage *(hidden)* | Mutable default `context={}` | `context=None` per call · `df7c87b` |
+| 9 | Name & path swapped in `/documents` | Positional args reversed in `INSERT` | Corrected order · `fbc944b` |
+| 10 | SQL injection + `O'Brien` crash *(hidden)* | Unparameterized f-string in `search_documents()` | Parameterized `LIKE ?` · `2aec412` |
+| 11 | Empty Amount column in Word | Typo `{{ item.amount_dispaly }}` in template | `{{ item.amount_display }}` · `01a7fd3` |
+
+---
+
+## ✨ Implemented Features & Bonuses
+
+### Core Features
+
+- **Optional `reference_number`** · `eaff443`
+  Conditionally renders `Reference No: <value>` beneath Applicant Name via `{%p if reference_number %}` — zero blank lines, no `"None"` when omitted.
+- **Currency Support** · `816663e`
+  Optional `currency` field (default `"BDT"`) — renders `BDT 1,500.00`, `USD 15.75`, etc. Fully backward-compatible.
+- **Strict Input Validation** · `5120916`
+  HTTP `422` for empty `items`, non-positive/non-finite amounts, invalid calendar dates (`2026-02-30`), future dates, blank names, or invalid currency codes.
+- **Zero-Loss DB Migration + SQL Monthly Report** · `d52f528`
+  - `db.init_db()` inspects `PRAGMA table_info(documents)`, adds `application_date TEXT` if missing, backfills from `substr(created_at, 1, 10)`.
+  - `GET /reports/monthly?year=2026` aggregates in SQL via `GROUP BY substr(application_date, 1, 7)`.
+- **Document Download** · `d52f528`
+  `GET /documents/{id}/download` streams `.docx`, or `404` if the ID or file is missing.
+
+### Bonus
+
+- **PDF Export** · `d52f528`
+  `POST /generate?include_pdf=true` → LibreOffice headless converts `.docx` → `.pdf`.
+- **Legacy DB Repair Script** · `8e118c9`
+  `scripts/repair_legacy_db.py` repairs swapped columns, `output/.docx` paths, and float drift in `legacy_documents.db`. Supports `--dry-run` and auto `.bak` backup.
+
+---
+
+## 🔌 API Reference
+
+| Method | Endpoint | Description |
+| :---: | --- | --- |
+| `GET` | `/health` | Service health check → `{"status": "ok"}` |
+| `POST` | `/generate?include_pdf=false` | Validate → render `.docx` (opt. `.pdf`) → persist to SQLite |
+| `GET` | `/documents?name=...` | List records (newest first) or filter by applicant name (safe) |
+| `GET` | `/documents/{id}/download` | Download `.docx` (`404` if ID or file missing) |
+| `GET` | `/reports/monthly?year=2026` | SQL-aggregated monthly count + total amount |
+
+---
+
+## 🚀 Quick Start & Testing
 
 ```bash
+# 1. Create and activate virtual environment
 python -m venv .venv
-# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+source .venv/bin/activate          # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+
+# 2. Install dependencies
 pip install -r requirements.txt
-uvicorn app.main:app --reload       # then open http://127.0.0.1:8000/docs
-pytest
+
+# 3. Run automated test suite (19 tests: 12 original + 7 new)
+pytest -v
+
+# 4. Start API server
+uvicorn app.main:app --reload
+# Swagger UI → http://127.0.0.1:8000/docs
 ```
 
 ---
 
-## Part 1: Understand the code (about 15 minutes)
+## 🧪 Verify Legacy DB Migration & Monthly Report
 
-Create `NOTES.md` and explain in 5 to 10 lines how a `/generate` request travels through the code until the Word file and the database record exist. Mention anything in the design that looks risky to you.
+```bash
+# Seed the local DB with a legacy-format file
+cp sample_data/legacy_documents.db documents.db
 
-## Part 2: Find and fix the bugs (about 70 minutes)
+# Start the server
+uvicorn app.main:app --reload
+```
 
-Problems reported by users so far:
+In another terminal:
 
-1. The server does not start.
-2. The total on the document is too small.
-3. Amounts lose their paisa: `2500.50` is shown as `2,500`.
-4. The date on the document is wrong.
-5. A request without an address crashes the server, although address is optional.
-6. In `/documents`, the applicant name and the file path are mixed up.
-7. Two applicants with Bangla names: the second document overwrites the first.
-8. In the Word file, the **Amount** column of the fee table is empty.
+```bash
+# Generate a document (new fields)
+curl -X POST http://127.0.0.1:8000/generate \
+     -H "Content-Type: application/json" \
+     -d @sample_data/request_new_fields.json
 
-**The users have not found every problem.** The code contains **more bugs that nobody has reported yet**. Some of them are dangerous. The tests and the sample data may help you, but not every bug has a test. Read the code carefully.
-
-Rules:
-- Fix each bug in a **separate Git commit** with a clear message.
-- All tests in `tests/` must pass. **Do not change existing tests** to make them pass. Fix the code. You may add new tests, and you should add tests for any bug that had none.
-- In `CHANGES.md`, write for every bug: **where** it was (file and function), **why** it happened (the root cause, not just the symptom), and **how** you fixed it.
-
-## Part 3: Extend the service (about 80 minutes)
-
-Do these in any order. Partial solutions receive partial marks, so explain in `CHANGES.md` what you finished and what you did not.
-
-1. **Reference number (optional).** Add an optional `reference_number`. If provided, the Word document shows `Reference No: <value>` directly under the applicant name. If not provided, the line must not appear at all: no empty line, no "None". *This requires editing the Word template.*
-
-2. **Currency.** Add an optional `currency` (default `"BDT"`). Every amount in the document, including the total, is shown with it, e.g. `BDT 1,500.00` or `USD 15.75`. Existing clients that never send `currency` must keep working, and the existing tests must still pass.
-
-3. **Input validation.** Invalid requests must return HTTP 422 with a clear message, never HTTP 500 and never a document with nonsense in it. At minimum: `items` cannot be empty; every amount must be greater than 0; `application_date` must be a real date in `YYYY-MM-DD` format and cannot be in the future. Test with `sample_data/request_invalid.json`.
-
-4. **Monthly report with a database migration.**
-   - Store `application_date` for every new document.
-   - The production database (`sample_data/legacy_documents.db`) uses the **old schema** without this column. When the app starts with an old database, it must upgrade the schema automatically **without losing any existing records**. For old records, use the date part of `created_at` as their application date.
-   - Add `GET /reports/monthly?year=2026` that returns, for each month of that year: the month (`"2026-11"`), the number of documents, and the total amount. The grouping and summing must be done **in SQL** (not in a Python loop).
-   - Test it: copy `sample_data/legacy_documents.db` to `documents.db`, start the app, generate one new document, and call the report.
-
-5. **Download.** Add `GET /documents/{id}/download` that returns the generated `.docx`. Return HTTP 404 if the id does not exist or the file is missing.
-
-### Bonus (only if everything else is done)
-
-- **PDF:** let `/generate` optionally return a PDF too (a `convert_to_pdf` helper exists).
-- **AI summary:** add a short "Summary" paragraph written by an LLM (OpenAI, Gemini, Claude or similar) from the applicant data. Read the API key from an environment variable, never from the code. If no key is set, use a simple fallback text so the service still works.
-- **Data quality:** look carefully at the data already in `legacy_documents.db`. If you see a problem, describe it in `CHANGES.md` and, if you can, write a safe one-time script to repair it.
+# Fetch the SQL-aggregated monthly report
+curl "http://127.0.0.1:8000/reports/monthly?year=2026"
+```
 
 ---
 
-## How to submit
+## 📝 Submission & AI Usage Statement
 
-Before your slot ends, reply to the assessment email with:
+- **Documentation**
+  - [`NOTES.md`](NOTES.md) → architecture, design notes, risks, limitations
+  - [`CHANGES.md`](CHANGES.md) → full bug root-cause analysis & commit-level changelog
+- **AI Tools Used:** Gemini — used for code analysis, debugging, implementation assistance, testing, and documentation. **All changes and outputs were reviewed and verified manually.**
 
-1. A link to your **GitHub repository** (public, or invite the account named in the email). The commit history must show your work step by step.
-2. `NOTES.md` and `CHANGES.md` in the repository.
-3. One `.docx` generated from `sample_data/request_new_fields.json` (and a PDF if you did the bonus).
-4. The JSON output of `GET /reports/monthly?year=2026` after the migration.
-5. One honest line: which AI tools you used, if any, and for what.
+---
 
-Late submissions may not be evaluated. Good luck!
+<div align="center">
+
+**Built for YASONTEC · Youth Advancement Sontek Society**
+
+⭐ _If this helped, consider starring the repo._
+
+</div>
