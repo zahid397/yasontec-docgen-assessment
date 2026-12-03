@@ -3,6 +3,7 @@
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import re
+import uuid
 
 
 def calculate_total(items):
@@ -24,6 +25,8 @@ def format_date(date_string):
 
 
 def safe_filename(applicant_name):
-    """Build a safe .docx file name from the applicant's name."""
+    """Build a safe, unique .docx file name from the applicant's name."""
     name = re.sub(r"[^A-Za-z0-9]+", "_", applicant_name).strip("_")
-    return f"{name}.docx"
+    base = name or "application"
+    unique_suffix = uuid.uuid4().hex[:8]
+    return f"{base}_{unique_suffix}.docx"
