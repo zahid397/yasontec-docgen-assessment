@@ -1,15 +1,14 @@
 """Helper functions used when building application documents."""
 
-import re
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
+import re
 
 
 def calculate_total(items):
-    """Return the sum of all item amounts."""
-    total = 0
-    for item in items:
-        total += item["amount"]
-    return total
+    """Return the exact sum of all item amounts using Decimal arithmetic."""
+    total = sum((Decimal(str(item["amount"])) for item in items), Decimal("0"))
+    return float(total)
 
 
 def format_amount(amount):
