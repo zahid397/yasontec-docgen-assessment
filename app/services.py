@@ -25,6 +25,8 @@ def build_context(data, context=None):
         context["is_priority"] = False
     if data.get("remarks"):
         context["remarks"] = data["remarks"]
+    ref = (data.get("reference_number") or "").strip()
+    context["reference_number"] = ref
     items = []
     for item in data["items"]:
         new_item = {}
